@@ -151,7 +151,7 @@ p{font-size:19px;line-height:1.4;margin:8px 0}
     <button class="btn" id="playBtn">Play</button><br>
     <button class="btn alt" id="mapBtn">Planet map</button>
     <p style="font-size:14px;opacity:.7;margin-top:14px">Move: thumb stick or arrow keys · Jump: JUMP button or Space · Jump again in the air for a jetpack boost</p>
-    <p style="font-size:13px;opacity:.5;margin:4px 0 0">Version 1</p>
+    <p style="font-size:13px;opacity:.5;margin:4px 0 0">Version 2</p>
   </div>
 </div>
 <div id="map" class="screen hide">
@@ -523,7 +523,7 @@ function updateParts(dt) {
 let toastTimer = 0;
 function toast(msg, secs) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); toastTimer = secs || 2.5; }
 function show(id, on) { $(id).classList.toggle('hide', !on); }
-function showCard(html, buttons) {
+function showCard(html, buttons) { resetInput();
   const b = $('cardBox'); b.innerHTML = html;
   const row = document.createElement('div');
   buttons.forEach(function (bt) {
@@ -534,7 +534,7 @@ function showCard(html, buttons) {
 }
 function hideCard() { show('card', false); }
 function flash(color, op) { const f = $('flash'); f.style.background = color; f.style.transition = 'none'; f.style.opacity = op; requestAnimationFrame(function () { f.style.transition = 'opacity .5s'; f.style.opacity = 0; }); }
-function playHud(on) { if (on) { show('fireBtn', false); show('viewBtn', false); show('cockpit', false); } show('top', on); show('jumpBtn', on); show('stickZone', on || state === 'flight'); show('stickBase', on || state === 'flight'); }
+function playHud(on) { resetInput(); if (on) { show('fireBtn', false); show('viewBtn', false); show('cockpit', false); } show('top', on); show('jumpBtn', on); show('stickZone', on || state === 'flight'); show('stickBase', on || state === 'flight'); }
 
 /* ================= Input ================= */
 const keys = {};
@@ -546,10 +546,13 @@ window.addEventListener('keydown', function (e) {
   unlockAudio();
 });
 window.addEventListener('keyup', function (e) { keys[e.code] = false; });
+let firing = false;
 const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 const zone = $('stickZone'), base = $('stickBase'), knob = $('stickKnob');
 zone.addEventListener('pointerdown', function (e) {
-  unlockAudio(); if (stick.id !== null) return;
+  unlockAudio();
+  // only one thumb uses the stick; a new touch takes over from an old one Safari never ended
+  if (stick.id !== null && stick.id !== e.pointerId) { try { zone.releasePointerCapture(stick.id); } catch (er) {} stick.id = null; }
   stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY;
   base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.style.opacity = 1;
   try { zone.setPointerCapture(e.pointerId); } catch (er) {}
@@ -563,6 +566,17 @@ zone.addEventListener('pointermove', function (e) {
 });
 function endStick(e) { if (e.pointerId !== stick.id) return; stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; base.style.opacity = .6; }
 zone.addEventListener('pointerup', endStick); zone.addEventListener('pointercancel', endStick);
+// Safari doesn't end a touch on something that was hidden mid-touch, so also listen on the whole page
+window.addEventListener('pointerup', endStick); window.addEventListener('pointercancel', endStick);
+zone.addEventListener('lostpointercapture', endStick);
+function resetInput() {
+  if (stick.id !== null) { try { zone.releasePointerCapture(stick.id); } catch (er) {} }
+  stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; base.style.opacity = .6;
+  jumpBuf = 0; for (const k in keys) keys[k] = false;
+  firing = false;
+}
+window.addEventListener('blur', resetInput);
+document.addEventListener('visibilitychange', resetInput);
 const jb = $('jumpBtn');
 jb.addEventListener('pointerdown', function (e) { unlockAudio(); jumpBuf = .15; jb.classList.add('down'); e.preventDefault(); });
 jb.addEventListener('pointerup', function () { jb.classList.remove('down'); });
@@ -1710,7 +1724,7 @@ function planetTex(pl) {
     else { x.fillStyle = '#dff1fb'; x.fillRect(0, 0, w, h); x.strokeStyle = '#a0603a'; x.globalAlpha = .6; x.lineWidth = 3; for (let i = 0; i < 60; i++) { x.beginPath(); x.moveTo(rnd(0, w), rnd(0, h)); x.bezierCurveTo(rnd(0, w), rnd(0, h), rnd(0, w), rnd(0, h), rnd(0, w), rnd(0, h)); x.stroke(); } x.globalAlpha = 1; }
   });
 }
-function flightControls(on) { show('flightHud', on); show('stickZone', on); show('stickBase', on); show('fireBtn', on); show('viewBtn', on); show('cockpit', on && F.view === 1); }
+function flightControls(on) { resetInput(); show('flightHud', on); show('stickZone', on); show('stickBase', on); show('fireBtn', on); show('viewBtn', on); show('cockpit', on && F.view === 1); }
 function startFlight(to) {
   clearLevel(); stopMusic(); astro.g.visible = false; shadow.visible = false; landShip.g.visible = false;
   state = 'flight'; F.to = to; F.t = 0; F.x = 0; F.y = 0; F.vx = F.vy = 0; F.shields = 3; F.fuel = 0; F.blasted = 0; F.spawn = 1; F.fspawn = 2; F.inv = 2; F.cool = 0;
@@ -1750,7 +1764,7 @@ function fireBolt() {
   b.on = true; b.m.visible = true; b.x = F.x + F.side * (F.view ? .7 : 1.1); b.y = F.y - (F.view ? .5 : .25); b.z = -2; b.life = 1.3;
   SFX.laser();
 }
-let firing = false;
+// firing is declared with the touch controls
 function stepFlight(dt) {
   F.t += dt; F.inv -= dt; F.cool -= dt;
   const k = Math.min(1, F.t / F.dur);
@@ -1853,7 +1867,7 @@ fb.addEventListener('pointerdown', function (e) { unlockAudio(); firing = true; 
 
 /* ---------- Atmosphere entry and landing ---------- */
 function beginEntry() {
-  state = 'entry'; E.t = 0; firing = false;
+  state = 'entry'; E.t = 0; resetInput();
   show('fireBtn', false); show('stickZone', false); show('stickBase', false); show('flightHud', false);
   bolts.forEach(function (b) { b.on = false; b.m.visible = false; });
   astMeshes.concat(fuelMeshes).forEach(function (a) { a.on = false; a.m.visible = false; });
